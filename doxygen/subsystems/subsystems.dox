@@ -3,5 +3,8 @@
   *
   * @brief Kernel subsystems topics
   *
+  * - @subpage kernel_shell
   * - @subpage kernel_stdio
+  * - @subpage kernel_fio
+  * - @subpage kernel_journal
   */

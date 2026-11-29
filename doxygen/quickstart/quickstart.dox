@@ -4,5 +4,8 @@
   * @brief Quick guideline to start using event driven kernel
   *
   * - @subpage kernel_intro
+  * - @subpage kernel_platforms
+  * - @subpage kernel_project
+  * - @subpage kernel_run
   *
   */

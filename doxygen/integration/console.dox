@@ -1,6 +1,6 @@
 
 /**
- * @page kernel_console User Console
+ * @page kernel_console User console
  *
  * @brief Describes the target-platform user console and its interaction
  *        with the kernel Shell.

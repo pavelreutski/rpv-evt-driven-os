@@ -1,0 +1,7 @@
+ /**
+  * @page kernel_fio Kernel FILEIO
+  *
+  * @brief Describes file I/O subsystem in FAT middleware implementation details
+  *
+  * ## TODO
+  */

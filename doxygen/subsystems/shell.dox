@@ -1,0 +1,7 @@
+ /**
+  * @page kernel_shell Shell
+  *
+  * @brief Describes shell as a main execution loop abstraction
+  *
+  * ## TODO
+  */
