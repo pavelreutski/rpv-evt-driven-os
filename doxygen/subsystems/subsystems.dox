@@ -1,0 +1,7 @@
+ /**
+  * @page kernel_subsys Subsystem
+  *
+  * @brief Kernel subsystems topics
+  *
+  * - @subpage kernel_stdio
+  */
