@@ -1,7 +1,8 @@
  /**
-  * @page kernel_journal System journal
-  *
-  * @brief Describes kernel journal structure and usage
-  *
-  * ## TODO
-  */
+
+\page kernel_journal System journal
+
+\brief Describes kernel journal structure and usage
+
+## TODO
+*/

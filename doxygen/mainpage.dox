@@ -1,9 +1,10 @@
 /**
- * @mainpage
- *
- * - @subpage quick_start
- * - @subpage kernel_int
- * - @subpage kernel_subsys
- * - @subpage kernel_example
- * - @subpage cmd_list
- */
+
+\mainpage
+
+- \subpage quick_start
+- \subpage kernel_int
+- \subpage kernel_subsys
+- \subpage kernel_example
+- \subpage cmd_list
+*/

@@ -1,10 +1,11 @@
  /**
-  * @page kernel_subsys Subsystem
-  *
-  * @brief Kernel subsystems topics
-  *
-  * - @subpage kernel_shell
-  * - @subpage kernel_stdio
-  * - @subpage kernel_fio
-  * - @subpage kernel_journal
-  */
+
+\page kernel_subsys Subsystem
+
+\brief Kernel subsystems topics
+
+- \subpage kernel_shell
+- \subpage kernel_stdio
+- \subpage kernel_fio
+- \subpage kernel_journal
+*/
