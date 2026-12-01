@@ -2,7 +2,91 @@
 
 \page kernel_fio Kernel FILEIO
 
-\brief Describes file I/O subsystem in FAT middleware implementation details
+\brief Describes file I/O subsystem in FAT middleware implementation details.
+\note When using \ref kernel_full only
 
-## TODO
+## Disk Interface
+
+The Disk interface defined in `disk.h` provides low-level sector-oriented
+access to a concrete storage device.
+
+It abstracts the underlying storage hardware and exposes sector I/O
+operations to higher-level components. Platform integration is responsible
+for implementing this interface and mapping its operations to the
+appropriate storage device and driver.
+
+The interface may also be used directly by kernel components, including
+shell commands that require low-level storage access independently of
+the filesystem abstraction.
+
+## Filesystem Interface
+
+The filesystem interface defined in `fat.h` acts as a middleware
+interface between the kernel File I/O subsystem and the underlying
+filesystem implementation.
+
+It provides a common filesystem-facing interface to the kernel,
+abstracting filesystem-specific details and allowing different storage
+allocation schemes and filesystem implementations to be integrated
+without changing the kernel File I/O subsystem.
+
+## Filesystem Implementations
+
+The interface implementation may provide a custom filesystem and storage
+allocation scheme tailored to the target platform, potentially using
+the low-level Disk interface defined in `disk.h` for sector access.
+
+Alternatively, it may implement a well-known filesystem format such as
+FAT12, FAT16, FAT32 or exFAT, or integrate an existing filesystem
+implementation or library, such as FatFs.
+
+An external filesystem library may use the Disk interface for underlying
+sector I/O, with the `fat.h` implementation adapting the library's
+operations to the kernel filesystem interface.
+
+## Filesystem Architecture
+
+The separation between the kernel File I/O subsystem, filesystem
+middleware and low-level Disk interface allows filesystem implementations
+to be selected or replaced independently of the kernel core and the
+storage device implementation.
+
+\dot
+digraph StorageArchitecture {
+    rankdir=TB;
+    nodesep=0.45;
+    ranksep=0.65;
+
+    node [shape=box, style="rounded"];
+
+    kernel_io [label="Kernel File I/O Subsystem"];
+    fat_api [label="fat.h\nFilesystem Middleware / Facade"];
+
+    custom_fs [label="Custom Filesystem\n/ Allocation Scheme"];
+    fat_impl [label="FAT12 / FAT16 / FAT32 / exFAT\nNative Implementation or Backend Library"];
+
+    disk_api [label="disk.h\nSector I/O Interface"];
+    storage [label="Storage Device / Driver"];
+
+    shell [label="Shell Commands"];
+    direct [label="Direct Disk Access"];
+
+    kernel_io -> fat_api;
+
+    fat_api -> custom_fs;
+    fat_api -> fat_impl;
+
+    custom_fs -> disk_api;
+    fat_impl -> disk_api;
+
+    disk_api -> storage;
+
+    shell -> direct;
+    direct -> disk_api;
+
+    shell -> kernel_io
+
+    {rank=same; custom_fs; fat_impl}
+}
+\enddot
 */

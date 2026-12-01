@@ -1,8 +1,174 @@
- /**
+/**
 
 \page kernel_journal System journal
 
-\brief Describes kernel journal structure and usage
+\brief Describes system journal storage organization and usage limitation
+\note When using \ref kernel_full only
 
-## TODO
+## Summary
+
+The System Journal provides a lightweight, in-memory logging facility
+for recording kernel runtime messages.
+
+Journal entries are formatted and appended to an internal circular
+buffer. The journal is intended to provide a rolling record of recent
+kernel activity for diagnostics and troubleshooting.
+
+The journal is exposed through the interface defined in `kernel_jrnl.h`.
+
+## Block diagram
+
+The following diagram illustrates the System Journal architecture and
+data flow. Kernel services and event handlers submit formatted messages
+to the journal, which stores them in a bounded circular RAM buffer.
+
+The `sysj` Shell command initiates journal retrieval, reads available
+entries through the journal retrieval interface and displays them
+on the user console.
+
+The journal uses a rolling storage policy, discarding older entries
+when additional space is required. Its storage is volatile and intended
+for recent runtime diagnostics rather than persistent logging.
+
+\dot
+digraph SystemJournal {
+    rankdir=TB;
+    nodesep=0.6;
+    ranksep=0.75;
+
+    node [shape=box, style="rounded"];
+
+    producers [label="Kernel Services / Event Handlers\nJournal Producers"];
+    jentry [label="_kernel_jentry()\nEntry Submission Interface"];
+
+    buffer [label="System Journal\n2048-byte RAM Circular Buffer\n\nNull-terminated entries\nRead pointer / Write pointer", shape=box, style="rounded,bold"];
+
+    sysj [label="sysj\nShell Command"];
+    jnext [label="_kernel_jnxtentry()\nConsumptive Retrieval Interface"];
+    console [label="User Console\n(text_monitor)"];
+
+    producers -> jentry [label="formatted messages"];
+    jentry -> buffer [label="append"];
+
+    sysj -> jnext [label="initiates retrieval"];
+    buffer -> jnext [label="next entry"];
+    jnext -> sysj [label="retrieved entry"];
+    sysj -> console [label="display entries"];
+
+    overflow [label="Overflow Policy\nDiscard Oldest Entries", shape=note];
+    overflow -> buffer [style=dashed];
+
+    volatile [label="Volatile RAM\nNo Persistence", shape=note];
+    volatile -> buffer [style=dashed];
+
+    {rank=same; overflow; volatile}
+}
+\enddot
+
+## Storage and Boundaries
+
+The journal uses a statically allocated circular buffer with a total
+capacity of 2048 bytes.
+
+The storage is located in RAM and is allocated as part of the kernel
+journal module's static data.
+
+The buffer is managed using read and write positions. Entries are stored
+as null-terminated strings (ASCIIZ C style), allowing the journal to identify entry
+boundaries while traversing the circular buffer.
+
+The journal storage boundaries are defined by the buffer itself:
+
+- Storage location: statically allocated RAM in the kernel journal module.
+- Storage capacity: 2048 bytes.
+- Entry boundary: null terminator (`\\0`).
+- Storage organization: circular buffer.
+
+The journal is volatile. Its contents are not preserved across reset,
+power loss or reinitialization of the system.
+
+## Writing Journal Entries
+
+The `_kernel_jentry()` interface appends a formatted message to the
+journal.
+
+Journal entries are formatted using a printf-like formatting mechanism.
+
+On insufficient space edge case, the journal discards the oldest
+complete entries until enough storage becomes available for the new entry.
+
+This behavior allows the journal to retain recent messages while
+reusing a fixed amount of memory. The journal is not intended to
+serve as an archival log, but rather as a rolling record of recent
+kernel activity.
+
+Its capacity is intended to be sufficient for typical kernel operation,
+where multiple services may contribute a single journal entry during
+a kernel execution cycle. These entries can subsequently be retrieved
+and displayed through the Shell using the `sysj` command.
+
+\attention
+The journal does not guarantee retention of all messages in cases
+where services or event handlers generate excessive, repetitive or
+otherwise unusually frequent log entries. In such cases, older entries
+may be discarded before they can be retrieved.
+
+## Overflow Handling
+
+The journal implements a rolling storage policy.
+
+When a new entry cannot fit in the remaining journal storage, the
+oldest entries are discarded to make room. The journal does not expand
+its storage and does not provide overflow notifications to the caller.
+
+Consequently, journal contents represent a limited history of recent
+messages rather than a complete record of system activity.
+
+## Reading Journal Entries
+
+The `_kernel_jnxtentry()` interface retrieves journal entries
+sequentially.
+
+The retrieval mechanism uses a shared read pointer. Reading an entry
+advances the read pointer and releases the occupied buffer space,
+making it available for subsequent journal writes.
+
+Retrieval is therefore consumptive: entries already retrieved are no
+longer retained as unread journal entries and are not available for
+subsequent traversal through the same interface.
+
+The interface does not provide independent read cursors or snapshot
+semantics.
+
+## Shell Integration
+
+The `sysj` shell command displays the available journal entries.
+
+The command clears the console and sequentially retrieves entries
+using `_kernel_jnxtentry()`. Each retrieved entry is displayed through
+the text monitor interface.
+
+If no unread entries are available, the command displays:
+
+\verbatim
+system journal has no new entries
+\endverbatim
+
+The command consumes the entries it displays. Consequently, invoking
+`sysj` changes the state of the journal by advancing its read pointer
+and releasing the consumed buffer space.
+
+## Limitations
+
+The System Journal is intentionally lightweight and has the following
+limitations:
+
+- Fixed storage capacity of 2048 bytes.
+- RAM-only storage; journal contents are volatile.
+- Oldest entries are discarded when space is required.
+- Retrieval consumes entries and advances the shared read pointer.
+- No persistent logging or recovery of journal contents after reset.
+
+The journal is intended for lightweight runtime diagnostics rather
+than persistent audit logging or guaranteed retention of system events.
 */
