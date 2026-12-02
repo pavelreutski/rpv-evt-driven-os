@@ -1,0 +1,27 @@
+/**
+
+\page kernel_platforms Platforms and Boards
+
+RPV Event Driven OS is designed to be platform-independent, lightweight
+and standard I/O-centric.
+
+- **Platform-independent:** The kernel is not tied to a specific
+  hardware architecture or operating system. It can run on embedded
+  systems STM-32, ESP-family, FPGA-based SoCs with a CPU, or as a standalone CLI process
+  on a modern PC operating system.
+
+- **Lightweight:** The kernel is designed with minimal resource overhead,
+  making it suitable for resource-constrained embedded systems as well
+  as other execution environments.
+
+- **Standard I/O-centric:** The kernel provides an interactive command
+  shell through standard input and output interfaces, enabling command-
+  driven interaction, diagnostics, system monitoring and control.
+
+## Platform Extensions
+
+Additional platforms can be introduced by implementing the required
+platform interfaces without changing the kernel core. The architecture
+is not limited to microcontrollers or embedded hardware and can also
+support host operating systems and other execution environments.
+*/

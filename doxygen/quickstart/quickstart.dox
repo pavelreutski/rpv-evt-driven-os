@@ -1,0 +1,11 @@
+/**
+
+\page quick_start Quick Start: Build Target Platform
+
+\brief The shortest possible guideline to start using event driven kernel
+
+- \subpage kernel_intro
+- \subpage kernel_platforms
+- \subpage kernel_project
+
+*/

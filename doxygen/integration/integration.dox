@@ -1,0 +1,15 @@
+/**
+
+\page kernel_int Platform integration
+
+\brief Target platfom kernel integration topics
+
+- \subpage kernel_diag
+- \subpage cmake_int
+- \subpage kernel_eventdata
+- \subpage linker_script_integration
+- \subpage events_subscription_publish
+- \subpage cmd_svc_table
+- \subpage kernel_sgls
+- \subpage kernel_console
+*/

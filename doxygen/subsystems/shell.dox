@@ -1,0 +1,37 @@
+/**
+
+\page kernel_shell Shell
+
+The Shell subsystem provides an interactive user interface for communicating
+with the kernel and its registered commands and services.
+
+It enables user interaction with the system through an interactive
+console environment. The console is not inherently limited to text
+terminal output and may use a graphics-capable device or other
+platform-specific output mechanism.
+
+The shell relies on the console interface defined in \ref console.h,
+which abstracts the underlying output mechanisms. This allows
+the shell to operate independently of the specific console implementation,
+whether it is backed by a serial terminal, standard I/O of a host process,
+a graphics-capable display, or another platform-specific interface.
+
+## Shell Features
+
+- Interactive user interface for kernel interaction.
+- Command entry, execution and feedback.
+- Console abstraction independent of the underlying I/O hardware.
+- Support for text-based and graphics-capable output implementations.
+- Embedded into the kernel when \ref _shell_start() is called.
+
+## Console Interface
+
+The console interface defined in \ref console.h provides the abstraction
+used by the shell to interact with the underlying output
+facilities.
+
+The platform integration implements this interface, connecting the shell
+to the appropriate output mechanisms of the target environment.
+The console implementation may use text terminals, standard I/O streams,
+graphics devices or other suitable I/O interfaces.
+*/

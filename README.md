@@ -12,8 +12,8 @@
 
 ## Table of Contents
 
-- [Usage Example](#example)
-- [Documentation](#documentation)
+- [Usage Example](#usage-example)
+- [Documentation](#documentation-doxygen-style)
 - [Abstract](#abstract)
 - [Research Motivation](#research-motivation)
 - [Design Principles](#design-principles)
@@ -90,7 +90,7 @@ This project explores whether an event-driven execution model can:
 - Event Queue (bounded FIFO or lock-free)
 - Dispatcher
 - Cooperative Scheduler
-- Interrupt Adaptation Layer
+- Interrupt Adaptation Layer (Signals semaphores)
 
 ---
 

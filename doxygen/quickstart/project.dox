@@ -1,0 +1,1034 @@
+/**
+
+\page kernel_project Demo platform project
+
+\section intro Introduction
+
+This guide describes a successful integration of RPV Event Driven OS / Kernel Lite
+with an Arduino Uno (ATmega328P, 16 MHz) using Ubuntu, AVR-GCC, CMake and Make.
+
+\section prerequisites Prerequisites
+
+Install the required development tools on Ubuntu:
+
+\code{.sh}
+sudo apt update
+sudo apt install -y build-essential cmake git gcc-avr avr-libc binutils-avr avrdude picocom
+\endcode
+
+For the latest AVR-GCC toolchain capabilities, versions and downloadable
+packages, refer to the official AVR Toolchain releases:
+
+<a href="https://www.microchip.com/en-us/tools-resources/develop/microchip-studio/gcc-compilers">Microchip AVR Toolchain releases</a>
+
+The integration requires the AVR compiler, binutils, AVR-LibC, CMake,
+GNU Make and AVRDUDE.
+
+Verify the installed tools:
+
+\code{.sh}
+avr-gcc --version
+cmake --version
+make --version
+avrdude --version
+\endcode
+
+\section project Project Structure
+
+Create the integration project with the following structure:
+
+\verbatim
+rpv-avr328p-kernel-lite/
+├── CMakeLists.txt
+├── Makefile
+├── linker/
+│   └── avr5-m328p.ld
+├── cmake/
+│   └── avr-toolchain.cmake
+├── app/
+│   └── main.c
+└── platform/
+    ├── include/
+    │   └── platform_avr.h
+    └── source/
+        ├── platform_avr.c
+        ├── console_avr.c
+        └── prompt_avr.c
+\endverbatim
+
+\section toolchain Toolchain Configuration
+
+Create cmake/avr-toolchain.cmake:
+
+\code{.cmake}
+set(CMAKE_SYSTEM_NAME Generic)
+set(CMAKE_SYSTEM_PROCESSOR avr)
+
+set(CMAKE_C_COMPILER avr-gcc)
+set(CMAKE_ASM_COMPILER avr-gcc)
+set(CMAKE_OBJCOPY avr-objcopy)
+set(CMAKE_SIZE avr-size)
+
+set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
+
+set(MCU atmega328p)
+
+set(CMAKE_C_FLAGS_INIT "-mmcu=${MCU} -DF_CPU=16000000UL")
+set(CMAKE_ASM_FLAGS_INIT "-mmcu=${MCU} -DF_CPU=16000000UL")
+set(CMAKE_EXE_LINKER_FLAGS_INIT "-mmcu=${MCU}")
+\endcode
+
+\section cmake Project CMake
+
+Create CMakeLists.txt:
+
+\code{.cmake}
+cmake_minimum_required(VERSION 3.21)
+
+project(kernel_platform_target LANGUAGES C ASM)
+
+include(FetchContent)
+
+FetchContent_Declare(
+    evtdriven-kernel
+    GIT_REPOSITORY https://github.com/pavelreutski/rpv-evt-driven-os.git
+    GIT_TAG master
+)
+
+# Kernel configuration:
+#
+# KERNEL_PROFILE:
+#   Selects the kernel profile.
+#   Default: Lite
+#   Available profiles: lite, full
+#
+# EVENT_DATA_FILE:
+#   Specifies an optional custom event data definition file.
+#   Default: empty (no custom event data definitions).
+#
+# Uncomment and modify these properties if required:
+#
+# set(KERNEL_PROFILE full CACHE STRING "" FORCE)
+# set(EVENT_DATA_FILE event_data.inc CACHE FILEPATH "Event data file" FORCE)
+
+FetchContent_MakeAvailable(evtdriven-kernel)
+
+add_executable(${PROJECT_NAME})
+
+target_sources(${PROJECT_NAME} PRIVATE
+    app/main.c
+    platform/source/platform_avr.c
+    platform/source/console_avr.c
+    platform/source/prompt_avr.c
+)
+
+target_include_directories(${PROJECT_NAME} PRIVATE
+    platform/include
+)
+
+target_compile_options(${PROJECT_NAME} PRIVATE
+    -Os
+    -Wall
+    -Wextra
+    -ffunction-sections
+    -fdata-sections
+)
+
+target_link_libraries(${PROJECT_NAME} PRIVATE rpv-kernel)
+
+target_link_options(${PROJECT_NAME} PRIVATE
+    -Wl,--gc-sections
+    -Wl,-Map=${CMAKE_BINARY_DIR}/${PROJECT_NAME}.map
+    -Wl,-T${CMAKE_SOURCE_DIR}/linker/avr5-m328p.ld
+)
+
+add_custom_command(
+    TARGET ${PROJECT_NAME} POST_BUILD
+    COMMAND ${CMAKE_OBJCOPY}
+        -O ihex
+        -R .eeprom
+        $<TARGET_FILE:${PROJECT_NAME}>
+        ${CMAKE_BINARY_DIR}/${PROJECT_NAME}.hex
+    COMMAND ${CMAKE_SIZE} $<TARGET_FILE:${PROJECT_NAME}>
+    COMMENT "Generating firmware HEX"
+)
+\endcode
+
+\section platform Platform Sources
+
+The platform integration provides the AVR-specific implementation required
+to run the kernel on the ATmega328P.
+
+The following source files are part of the integration.
+
+\subsection platform_main Application Entry Point (app/main.c)
+
+The application entry point initializes and starts the kernel application.
+
+\code{.c}
+#include "kernel.h"
+#include "kernel_stdio.h"
+#include "shell.h"
+
+#include "platform_avr.h"
+
+int main(void)
+{
+    _kernel_stdio();
+
+    platform_avr_init();
+
+    _kernel_outString(
+        "RPV Event Driven Kernel Lite"
+        " / ATmega328P\n"
+    );
+
+    _shell_start();
+
+    return 0; // The CPU shall not reach this address ever i.e. an address that contains 'ret' instruction 
+}
+\endcode
+
+\subsection platform_header Platform Interface (platform/include/platform_avr.h)
+
+The platform header declares the platform-specific interfaces used by
+the integration.
+
+\code{.c}
+#pragma once
+
+#include <stdint.h>
+
+void platform_avr_init(void);
+
+uint8_t platform_avr_rx_overflow_count(void);
+
+\endcode
+
+\subsection platform_impl Platform Implementation (platform/source/platform_avr.c)
+
+The platform implementation provides the AVR-specific kernel integration
+and platform functionality.
+
+\code{.c}
+#include <stdint.h>
+
+#include <avr/io.h>
+#include <avr/interrupt.h>
+#include <util/atomic.h>
+
+#include "events.h"
+#include "kernel.h"
+#include "service.h"
+#include "kernel_service.h"
+
+#include "platform_avr.h"
+
+#define RX_BUF_SIZE 64u
+#define RX_BUF_MASK (RX_BUF_SIZE - 1u)
+
+#if (RX_BUF_SIZE & RX_BUF_MASK) != 0
+#error "RX_BUF_SIZE must be a power of two"
+#endif
+
+/*
+ * UART ring buffer
+ *
+ * ISR = producer
+ * Kernel service = consumer
+ */
+static volatile uint8_t rx_data[RX_BUF_SIZE];
+
+static volatile uint8_t rx_head;
+static volatile uint8_t rx_tail;
+
+static volatile uint8_t rx_overflows;
+
+/*
+ * USART0 receive ISR.
+ *
+ * No kernel calls from interrupt context.
+ */
+ISR(USART_RX_vect)
+{
+    uint8_t byte = UDR0;
+
+    uint8_t next =
+        (rx_head + 1u) & RX_BUF_MASK;
+
+    if (next == rx_tail)
+    {
+        if (rx_overflows != UINT8_MAX)
+            ++rx_overflows;
+
+        return;
+    }
+
+    rx_data[rx_head] = byte;
+    rx_head = next;
+}
+
+/*
+ * Retrieve byte from RX ring.
+ */
+static uint8_t rx_get(uint8_t *byte)
+{
+    uint8_t tail = rx_tail;
+
+    if (tail == rx_head)
+        return 0;
+
+    *byte = rx_data[tail];
+
+    rx_tail =
+        (tail + 1u) & RX_BUF_MASK;
+
+    return 1;
+}
+
+/*
+ * Diagnostics.
+ */
+uint8_t platform_avr_rx_overflow_count(void)
+{
+    uint8_t count;
+
+    ATOMIC_BLOCK(ATOMIC_RESTORESTATE)
+    {
+        count = rx_overflows;
+    }
+
+    return count;
+}
+
+/*
+ * Service initialization.
+ */
+static void avr_uart_service_init(void)
+{
+    rx_head = 0;
+    rx_tail = 0;
+    rx_overflows = 0;
+}
+
+/*
+ * Kernel service.
+ *
+ * Converts serial characters into kernel events.
+ */
+static void avr_uart_service(void)
+{
+    uint8_t byte;
+
+    while (rx_get(&byte))
+    {
+        evt_data_t event_data = { 0 };
+
+        event_data.con_key.code = (char)byte;
+        event_data.con_key.scan_code = 0;
+
+        _kernel_pubEvt(
+            EVT_USERCON_KEY,
+            &event_data
+        );
+    }
+}
+
+/*
+ * Service registrations.
+ */
+_SERVICE_INIT(
+    avr_uart_service_startup,
+    avr_uart_service_init
+);
+
+_SERVICE(
+    avr_uart_service_entry,
+    avr_uart_service
+);
+
+/*
+ * Hardware initialization.
+ *
+ * Console initialization is done by _kernel_stdio().
+ */
+void platform_avr_init(void)
+{
+    rx_head = 0;
+    rx_tail = 0;
+    rx_overflows = 0;
+
+    UCSR0B |= _BV(RXCIE0);
+
+    sei();
+}
+\endcode
+
+\subsection platform_console Console Implementation (platform/source/console_avr.c)
+
+The console implementation provides the platform-specific console support.
+
+\code{.c}
+#include <stddef.h>
+#include <stdint.h>
+
+#include <avr/io.h>
+
+#include "console.h"
+
+#ifndef F_CPU
+#error "F_CPU must be defined"
+#endif
+
+/*
+ * UART terminal has no screen coordinates.
+ */
+size_t MAX_X = 0;
+size_t MAX_Y = 0;
+
+/*
+ * ATmega328P UART0
+ *
+ * F_CPU = 16 MHz
+ * U2X = 1
+ * UBRR0 = 16
+ * Baud = approximately 117647
+ */
+void set_con(void)
+{
+    UCSR0A = _BV(U2X0);
+
+    UBRR0H = 0;
+    UBRR0L = 16;
+
+    /* 8N1 */
+    UCSR0C =
+        _BV(UCSZ01) |
+        _BV(UCSZ00);
+
+    UCSR0B =
+        _BV(RXEN0) |
+        _BV(TXEN0);
+}
+
+static void uart0_put_raw(uint8_t c)
+{
+    while (!(UCSR0A & _BV(UDRE0)))
+    {
+    }
+
+    UDR0 = c;
+}
+
+void con_char(const char code)
+{
+    if (code == '\n')
+        uart0_put_raw('\r');
+
+    uart0_put_raw((uint8_t)code);
+}
+
+void con_string(const char *str)
+{
+    if (str == NULL)
+        return;
+
+    while (*str)
+        con_char(*str++);
+}
+
+void con_ln(void)
+{
+    uart0_put_raw('\r');
+    uart0_put_raw('\n');
+}
+
+void con_tab(void)
+{
+    uart0_put_raw('\t');
+}
+
+void con_clear(void)
+{
+    /* No screen buffer on a serial terminal. */
+}
+
+void con_xy(size_t cx, size_t cy)
+{
+    (void)cx;
+    (void)cy;
+}
+
+size_t con_getx(void)
+{
+    return 0;
+}
+
+size_t con_gety(void)
+{
+    return 0;
+}
+\endcode
+
+\subsection platform_prompt Prompt Implementation (platform/source/prompt_avr.c)
+
+The prompt implementation provides the platform-specific prompt functionality.
+
+\code{.c}
+#include <stddef.h>
+
+#include "prompt.h"
+
+void _shell_prompt(char *prompt, const size_t p_len)
+{
+    static const char prefix[] = "avr> ";
+
+    size_t i = 0;
+
+    if (prompt == NULL || p_len == 0)
+        return;
+
+    while ((i + 1u) < p_len &&
+           prefix[i] != '\0')
+    {
+        prompt[i] = prefix[i];
+        ++i;
+    }
+
+    prompt[i] = '\0';
+}
+\endcode
+
+\section linker Linker Script Integration
+
+The ATmega328P integration requires a custom linker script based on the AVR5
+linker configuration, adapted for the ATmega328P and kernel registration
+tables.
+
+The linker script is located at:
+
+\verbatim
+linker/avr5-m328p.ld
+\endverbatim
+
+The linker script defines the target memory layout and preserves the kernel
+registration sections required for command and service registration.
+
+The kernel registration tables are an essential part of the linker configuration.
+The table boundary symbols and KEEP() directives must be preserved exactly
+as required by the kernel registration mechanism. KEEP() prevents the linker
+from discarding registration entries when section garbage collection is enabled.
+
+\subsection linker_registration Kernel Registration Sections
+
+The following registration sections must be included in the linker script:
+
+- Command table (.cmd_table).
+- Service initialization table (.service_init).
+- Service table (.service_table).
+
+Each table is aligned and bounded by dedicated symbols. The KEEP() directives
+prevent these registration entries from being discarded during linker
+garbage collection (-Wl,--gc-sections).
+
+The following boundary symbols are required by the kernel:
+
+- __cmd_table
+- __end_cmd_table
+- __svcinit_table
+- __end_svcinit_table
+- __svc_table
+- __end_svc_table
+
+These symbols define the boundaries of the registration tables used by the
+kernel. Missing or incorrectly defined symbols or sections may result in
+a failed link or non-functional registration.
+
+\code{.ld}
+/* Kernel command table */
+. = ALIGN(2);
+__cmd_table = ;
+KEEP(*(.cmd_table))
+KEEP(*(.cmd_table.*))
+__end_cmd_table = ;
+
+/* Service init table */
+. = ALIGN(2);
+__svcinit_table = ;
+KEEP(*(.service_init))
+KEEP(*(.service_init.*))
+__end_svcinit_table = ;
+
+/* Service table */
+. = ALIGN(2);
+__svc_table = ;
+KEEP(*(.service_table))
+KEEP(*(.service_table.*))
+__end_svc_table = ;
+\endcode
+
+\subsection linker_script Linker Script (linker/avr5-m328p.ld)
+
+\code{.ld}
+/* Script for -n */
+/* Copyright (C) 2014-2025 Free Software Foundation, Inc.
+   Copying and distribution of this script, with or without modification,
+   are permitted in any medium without royalty provided the copyright
+   notice and this notice are preserved.  */
+OUTPUT_FORMAT("elf32-avr","elf32-avr","elf32-avr")
+OUTPUT_ARCH(avr:5)
+__TEXT_REGION_ORIGIN__ = DEFINED(__TEXT_REGION_ORIGIN__) ? __TEXT_REGION_ORIGIN__ : 0;
+__TEXT_REGION_LENGTH__ = DEFINED(__TEXT_REGION_LENGTH__) ? __TEXT_REGION_LENGTH__ : 128K;
+__DATA_REGION_ORIGIN__ = DEFINED(__DATA_REGION_ORIGIN__) ? __DATA_REGION_ORIGIN__ : 0x800060;
+__DATA_REGION_LENGTH__ = DEFINED(__DATA_REGION_LENGTH__) ? __DATA_REGION_LENGTH__ : 0xffa0;
+__EEPROM_REGION_LENGTH__ = DEFINED(__EEPROM_REGION_LENGTH__) ? __EEPROM_REGION_LENGTH__ : 64K;
+__FUSE_REGION_LENGTH__ = DEFINED(__FUSE_REGION_LENGTH__) ? __FUSE_REGION_LENGTH__ : 1K;
+__LOCK_REGION_LENGTH__ = DEFINED(__LOCK_REGION_LENGTH__) ? __LOCK_REGION_LENGTH__ : 1K;
+__SIGNATURE_REGION_LENGTH__ = DEFINED(__SIGNATURE_REGION_LENGTH__) ? __SIGNATURE_REGION_LENGTH__ : 1K;
+__USER_SIGNATURE_REGION_LENGTH__ = DEFINED(__USER_SIGNATURE_REGION_LENGTH__) ? __USER_SIGNATURE_REGION_LENGTH__ : 1K;
+MEMORY
+{
+  text   (rx)   : ORIGIN = __TEXT_REGION_ORIGIN__, LENGTH = __TEXT_REGION_LENGTH__
+  data   (rw!x) : ORIGIN = __DATA_REGION_ORIGIN__, LENGTH = __DATA_REGION_LENGTH__
+  eeprom (rw!x) : ORIGIN = 0x810000, LENGTH = __EEPROM_REGION_LENGTH__
+  fuse      (rw!x) : ORIGIN = 0x820000, LENGTH = __FUSE_REGION_LENGTH__
+  lock      (rw!x) : ORIGIN = 0x830000, LENGTH = __LOCK_REGION_LENGTH__
+  signature (rw!x) : ORIGIN = 0x840000, LENGTH = __SIGNATURE_REGION_LENGTH__
+  user_signatures (rw!x) : ORIGIN = 0x850000, LENGTH = __USER_SIGNATURE_REGION_LENGTH__
+}
+SECTIONS
+{
+  /* Read-only sections, merged into text segment: */
+  .hash          : { *(.hash)		}
+  .dynsym        : { *(.dynsym)		}
+  .dynstr        : { *(.dynstr)		}
+  .gnu.version   : { *(.gnu.version)	}
+  .gnu.version_d   : { *(.gnu.version_d)	}
+  .gnu.version_r   : { *(.gnu.version_r)	}
+  .rel.init      : { *(.rel.init)		}
+  .rela.init     : { *(.rela.init)	}
+  .rel.text      :
+    {
+      *(.rel.text)
+      *(.rel.text.*)
+      *(.rel.gnu.linkonce.t*)
+    }
+  .rela.text     :
+    {
+      *(.rela.text)
+      *(.rela.text.*)
+      *(.rela.gnu.linkonce.t*)
+    }
+  .rel.fini      : { *(.rel.fini)		}
+  .rela.fini     : { *(.rela.fini)	}
+  .rel.rodata    :
+    {
+      *(.rel.rodata)
+      *(.rel.rodata.*)
+      *(.rel.gnu.linkonce.r*)
+    }
+  .rela.rodata   :
+    {
+      *(.rela.rodata)
+      *(.rela.rodata.*)
+      *(.rela.gnu.linkonce.r*)
+    }
+  .rel.data      :
+    {
+      *(.rel.data)
+      *(.rel.data.*)
+      *(.rel.gnu.linkonce.d*)
+    }
+  .rela.data     :
+    {
+      *(.rela.data)
+      *(.rela.data.*)
+      *(.rela.gnu.linkonce.d*)
+    }
+  .rel.ctors     : { *(.rel.ctors)	}
+  .rela.ctors    : { *(.rela.ctors)	}
+  .rel.dtors     : { *(.rel.dtors)	}
+  .rela.dtors    : { *(.rela.dtors)	}
+  .rel.got       : { *(.rel.got)		}
+  .rela.got      : { *(.rela.got)		}
+  .rel.bss       : { *(.rel.bss)		}
+  .rela.bss      : { *(.rela.bss)		}
+  .rel.plt       : { *(.rel.plt)		}
+  .rela.plt      : { *(.rela.plt)		}
+  /* Internal text space or external memory.  */
+  .text   :
+  {
+    *(.vectors)
+    KEEP(*(.vectors))
+    /* For data that needs to reside in the lower 64k of progmem.  */
+    *(.progmem.gcc*)
+    /* PR 13812: Placing the trampolines here gives a better chance
+       that they will be in range of the code that uses them.  */
+    . = ALIGN(2);
+    __trampolines_start = . ;
+    /* The jump trampolines for the 16-bit limited relocs will reside here.  */
+    *(.trampolines)
+    *(.trampolines*)
+    __trampolines_end = . ;
+    /* avr-libc expects these data to reside in lower 64K. */
+    *libprintf_flt.a:*(.progmem.data)
+    *libc.a:*(.progmem.data)
+    *(.progmem.*)
+    . = ALIGN(2);
+    /* For code that needs to reside in the lower 128k progmem.  */
+    *(.lowtext)
+    *(.lowtext*)
+     __ctors_start = . ;
+     *(.ctors)
+     __ctors_end = . ;
+     __dtors_start = . ;
+     *(.dtors)
+     __dtors_end = . ;
+    KEEP(SORT(*)(.ctors))
+    KEEP(SORT(*)(.dtors))
+    /* From this point on, we do not bother about whether the insns are
+       below or above the 16 bits boundary.  */
+    *(.init0)  /* Start here after reset.  */
+    KEEP (*(.init0))
+    *(.init1)
+    KEEP (*(.init1))
+    *(.init2)  /* Clear __zero_reg__, set up stack pointer.  */
+    KEEP (*(.init2))
+    *(.init3)
+    KEEP (*(.init3))
+    *(.init4)  /* Initialize data and BSS.  */
+    KEEP (*(.init4))
+    *(.init5)
+    KEEP (*(.init5))
+    *(.init6)  /* C++ constructors.  */
+    KEEP (*(.init6))
+    *(.init7)
+    KEEP (*(.init7))
+    *(.init8)
+    KEEP (*(.init8))
+    *(.init9)  /* Call main().  */
+    KEEP (*(.init9))
+    *(.text)
+    . = ALIGN(2);
+    *(.text.*)
+    . = ALIGN(2);
+    *(.fini9)  /* _exit() starts here.  */
+    KEEP (*(.fini9))
+    *(.fini8)
+    KEEP (*(.fini8))
+    *(.fini7)
+    KEEP (*(.fini7))
+    *(.fini6)  /* C++ destructors.  */
+    KEEP (*(.fini6))
+    *(.fini5)
+    KEEP (*(.fini5))
+    *(.fini4)
+    KEEP (*(.fini4))
+    *(.fini3)
+    KEEP (*(.fini3))
+    *(.fini2)
+    KEEP (*(.fini2))
+    *(.fini1)
+    KEEP (*(.fini1))
+    *(.fini0)  /* Infinite loop after program termination.  */
+    KEEP (*(.fini0))
+    /* For code that needs not to reside in the lower progmem.  */
+    *(.hightext)
+    *(.hightext*)
+    *(.progmemx.*)
+    . = ALIGN(2);
+    /* For tablejump instruction arrays.  We do not relax
+       JMP / CALL instructions within these sections.  */
+    *(.jumptables)
+    *(.jumptables*)
+    _etext = . ;
+  }  > text
+  .data          :
+  {
+     PROVIDE (__data_start = .) ;
+    *(.data)
+     *(.data*)
+    *(.gnu.linkonce.d*)
+    *(.rodata)  /* We need to include .rodata here if gcc is used */
+    *(.rodata*) /* with -fdata-sections.  */
+    *(.gnu.linkonce.r*)
+
+    /* Kernel command table */
+    . = ALIGN(2);
+    __cmd_table = .;
+
+    KEEP(*(.cmd_table))
+    KEEP(*(.cmd_table.*))
+
+    __end_cmd_table = .;
+
+    /* Service init table */
+    . = ALIGN(2);
+    __svcinit_table = .;
+
+    KEEP(*(.service_init))
+    KEEP(*(.service_init.*))
+
+    __end_svcinit_table = .;
+
+    /* Service table */
+    . = ALIGN(2);
+    __svc_table = .;
+
+    KEEP(*(.service_table))
+    KEEP(*(.service_table.*))
+
+    __end_svc_table = .;
+
+    . = ALIGN(2);
+     _edata = . ;
+     PROVIDE (__data_end = .) ;
+  }  > data AT> text
+  .bss  ADDR(.data) + SIZEOF (.data)   : AT (ADDR (.bss))
+  {
+     PROVIDE (__bss_start = .) ;
+    *(.bss)
+     *(.bss*)
+     *(COMMON)
+     PROVIDE (__bss_end = .) ;
+  }  > data
+   __data_load_start = LOADADDR(.data);
+   __data_load_end = __data_load_start + SIZEOF(.data);
+  /* Global data not cleared after reset.  */
+  .noinit  ADDR(.bss) + SIZEOF (.bss)  :  AT (ADDR (.noinit))
+  {
+     PROVIDE (__noinit_start = .) ;
+    *(.noinit .noinit.* .gnu.linkonce.n.*)
+     PROVIDE (__noinit_end = .) ;
+     _end = . ;
+     PROVIDE (__heap_start = .) ;
+  }  > data
+__flmap_init_label = DEFINED(__flmap_noinit_start) ? __flmap_noinit_start : 0 ;
+__flmap = DEFINED(__flmap) ? __flmap : 0 ;
+  .eeprom  :
+  {
+    /* See .data above...  */
+    KEEP(*(.eeprom*))
+     __eeprom_end = . ;
+  }  > eeprom
+  .fuse  :
+  {
+    KEEP(*(.fuse))
+    KEEP(*(.lfuse))
+    KEEP(*(.hfuse))
+    KEEP(*(.efuse))
+  }  > fuse
+  .lock  :
+  {
+    KEEP(*(.lock*))
+  }  > lock
+  .signature  :
+  {
+    KEEP(*(.signature*))
+  }  > signature
+  /* Stabs debugging sections.  */
+  .stab          0 : { *(.stab) }
+  .stabstr       0 : { *(.stabstr) }
+  .stab.excl     0 : { *(.stab.excl) }
+  .stab.exclstr  0 : { *(.stab.exclstr) }
+  .stab.index    0 : { *(.stab.index) }
+  .stab.indexstr 0 : { *(.stab.indexstr) }
+  .comment 0 (INFO) : { *(.comment); LINKER_VERSION; }
+  .gnu.build.attributes : { *(.gnu.build.attributes .gnu.build.attributes.*) }
+  .note.gnu.build-id   : { *(.note.gnu.build-id) }
+  /* DWARF debug sections.
+     Symbols in the DWARF debugging sections are relative to the beginning
+     of the section so we begin them at 0.  */
+  /* DWARF 1.  */
+  .debug          0 : { *(.debug) }
+  .line           0 : { *(.line) }
+  /* GNU DWARF 1 extensions.  */
+  .debug_srcinfo  0 : { *(.debug_srcinfo) }
+  .debug_sfnames  0 : { *(.debug_sfnames) }
+  /* DWARF 1.1 and DWARF 2.  */
+  .debug_aranges  0 : { *(.debug_aranges) }
+  .debug_pubnames 0 : { *(.debug_pubnames) }
+  /* DWARF 2.  */
+  .debug_info     0 : { *(.debug_info .gnu.linkonce.wi.*) }
+  .debug_abbrev   0 : { *(.debug_abbrev) }
+  .debug_line     0 : { *(.debug_line .debug_line.* .debug_line_end) }
+  .debug_frame    0 : { *(.debug_frame) }
+  .debug_str      0 : { *(.debug_str) }
+  .debug_loc      0 : { *(.debug_loc) }
+  .debug_macinfo  0 : { *(.debug_macinfo) }
+  /* SGI/MIPS DWARF 2 extensions.  */
+  .debug_weaknames 0 : { *(.debug_weaknames) }
+  .debug_funcnames 0 : { *(.debug_funcnames) }
+  .debug_typenames 0 : { *(.debug_typenames) }
+  .debug_varnames  0 : { *(.debug_varnames) }
+  /* DWARF 3.  */
+  .debug_pubtypes 0 : { *(.debug_pubtypes) }
+  .debug_ranges   0 : { *(.debug_ranges) }
+  /* DWARF 5.  */
+  .debug_addr     0 : { *(.debug_addr) }
+  .debug_line_str 0 : { *(.debug_line_str) }
+  .debug_loclists 0 : { *(.debug_loclists) }
+  .debug_macro    0 : { *(.debug_macro) }
+  .debug_names    0 : { *(.debug_names) }
+  .debug_rnglists 0 : { *(.debug_rnglists) }
+  .debug_str_offsets 0 : { *(.debug_str_offsets) }
+  .debug_sup      0 : { *(.debug_sup) }
+\endcode
+
+Use the custom linker script during the linking stage, as configured
+in CMake.
+
+\section make Makefile
+
+Create Makefile:
+
+\code{.make}
+BUILD_DIR := build
+TOOLCHAIN := cmake/avr-toolchain.cmake
+TARGET := kernel_platform_target
+
+PORT ?= /dev/ttyACM0
+BAUD ?= 115200
+
+.PHONY: all configure build clean flash size
+
+all: build
+
+configure:
+	cmake -S . -B $(BUILD_DIR) \
+		-DCMAKE_TOOLCHAIN_FILE=$(TOOLCHAIN)
+
+build: configure
+	cmake --build $(BUILD_DIR)
+
+size: build
+	avr-size $(BUILD_DIR)/$(TARGET)
+
+flash: build
+	avrdude -p atmega328p -c arduino \
+		-P $(PORT) -b $(BAUD) \
+		-U flash:w:$(BUILD_DIR)/$(TARGET).hex:i
+
+clean:
+	rm -rf $(BUILD_DIR)
+\endcode
+
+\section build Build Firmware
+
+Run from the integration project root:
+
+\code{.sh}
+make clean
+make configure
+make
+make size
+\endcode
+
+The build produces:
+
+- build/kernel_platform_target – ELF executable
+- build/kernel_platform_target.hex – firmware image
+- build/kernel_platform_target.map – linker map
+
+\section memory Memory Footprint
+
+Successful build results:
+
+\verbatim
+   text    data     bss     dec     hex filename
+   5526     388     194    6108    17dc build/kernel_platform_target
+\endverbatim
+
+- Flash usage (.text + .data): 5914 bytes (approximately 18.0%).
+- Static SRAM usage (.data + .bss): 582 bytes (approximately 28.4%).
+- Remaining SRAM: approximately 1466 bytes, shared by stack and runtime.
+
+\note Depending on toolchain version used the code .text occupation might differ
+
+\section flash Flash Firmware
+
+Connect the Arduino Uno and upload:
+
+\code{.sh}
+make flash
+\endcode
+
+If the serial port differs from /dev/ttyACM0:
+
+\code{.sh}
+make flash PORT=/dev/ttyUSB0
+\endcode
+
+\section run Run the Kernel
+
+Connect the Arduino Uno and open the serial terminal using picocom.
+
+\code{.sh}
+picocom /dev/ttyACM0 -b 115200 --imap lfcrlf --omap crlf,delbs
+\endcode
+
+Alternatively, if the board is detected as ttyUSB0:
+
+\code{.sh}
+picocom /dev/ttyUSB0 -b 115200 --imap lfcrlf --omap crlf,delbs
+\endcode
+
+\subsection run_output Expected Output
+
+After connecting, the terminal should display the kernel shell prompt.
+
+\verbatim
+RPV Event Driven Kernel Lite / ATmega328P
+
+    RPVCo(R) Command Shell Program
+
+    (C)RPV Co 2004-2026.
+
+avr>
+\endverbatim
+
+\subsection run_commands Self-test embedded shell commands
+
+\subsubsection run_ver Kernel version
+
+Display the kernel version.
+
+\verbatim
+avr> ver
+Event Driven OS [Version 1.0.0-alpha]
+\endverbatim
+
+\subsubsection run_svc Kernel service
+
+List registered services.
+
+\verbatim
+avr> svc
+avr_uart_service_entry
+avr>
+\endverbatim
+
+The output confirms that the UART service is registered and running.
+
+\subsubsection run_rmon Memory monitor (aka memory debug)
+
+Display a memory dump from SRAM.
+
+\verbatim
+avr> rmon 0x100 256
+\endverbatim
+
+The command displays 256 bytes starting at address 0x100. In the AVR
+integration, the SRAM address space is mapped using an offset starting
+at 0x100 for the memory monitor.
+
+Example output:
+
+\verbatim
+0x00000100 256
+0000: 09 0A 32 03 37 03 3D 03 52 50 56 20 45 76 65 6E
+0010: 74 20 44 72 69 76 65 6E 20 4B 65 72 6E 65 6C 20
+...
+\endverbatim
+
+*/

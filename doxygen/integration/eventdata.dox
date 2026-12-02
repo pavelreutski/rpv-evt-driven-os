@@ -1,0 +1,107 @@
+/**
+
+\page kernel_eventdata Custom Event Data
+\brief Describes how platform projects define and provide custom event data structures for use by the kernel
+
+RPV Event Driven OS allows a target platform to define custom event data
+structures and make them available to the kernel through its event data
+union.
+
+This mechanism enables platform-specific event payloads to be integrated
+into the kernel event model without modifying the kernel source code.
+Custom event data can then be used by both kernel components and target
+platform code when publishing and processing user events.
+
+## Integration Workflow
+
+To provide custom event data, the target platform project performs the
+following steps:
+
+1. **Define an Event Data Template**
+
+   Define the custom event data template in the target platform project,
+   following the format described in the
+   \ref user_event_data "User Event Data" section of the
+   Event Publication and Subscription documentation.
+
+   The template is supplied to the kernel build system and used to generate
+   the event data header.
+
+2. **Configure the Kernel CMake Entry**
+
+   Before invoking the kernel CMake entry point, specify the custom event
+   data template using the `EVENT_DATA_FILE` CMake cache variable.
+
+   For example:
+
+   \code{.cmake}
+   set(EVENT_DATA_FILE
+       "${CMAKE_CURRENT_SOURCE_DIR}/event_data.inc"
+       CACHE FILEPATH "Custom event data definition file"
+       FORCE
+   )
+   \endcode
+
+   The variable must be set before the kernel CMake entry is processed,
+   so that the kernel build configuration can discover the custom
+   event data template.
+
+3. **Generate the Event Data Header**
+
+   The kernel CMake entry processes the supplied template and generates
+   `event_data.h`.
+
+   The generated header is included in the kernel event data definitions
+   and contributes the custom structures to the event data union.
+
+   As a result, custom event payload types become available to the kernel
+   and target platform code through the common event data definition.
+
+## User Event ID Allocation
+
+Custom event data is intended to accompany user-defined events.
+
+User event identifiers are allocated starting at `EVT_SYS_USER_EVENTS`,
+which is defined in `events.h`.
+
+Event identifiers from zero up to, but excluding, `EVT_SYS_USER_EVENTS`
+are reserved for kernel-defined events.
+
+The maximum event identifier capacity is 255. Therefore, the user event
+identifier range is:
+
+\code
+[EVT_SYS_USER_EVENTS, 255]
+\endcode
+
+The kernel-reserved event identifier range is:
+
+\code
+[0, EVT_SYS_USER_EVENTS)
+\endcode
+
+User event identifiers must not overlap with the kernel-reserved range
+and must remain within the supported event identifier capacity.
+
+## Usage
+
+Once generated, custom event data structures are available as members
+of the kernel event data union. Platform code can use these structures
+when publishing user events, while kernel event handlers can access
+the corresponding payload when processing those events.
+
+For the relationship between user event identifiers, event publication
+and subscription, see \ref events_subscription_publish documentation.
+
+## Integration Notes
+
+- The custom event data template belongs to the target platform project.
+- The `EVENT_DATA_FILE` variable must be configured before the kernel
+  CMake entry is invoked.
+- `event_data.h` is a generated build artifact and should not be treated
+  as a manually maintained source file.
+- User event identifiers must be allocated within the range reserved
+  for user events.
+- Custom event data definitions must be consistent between event
+  publishers and subscribers.
+*/
