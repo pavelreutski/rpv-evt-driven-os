@@ -1,0 +1,7 @@
+/**
+
+\page kernel_eventdata Custom Event Data
+\brief Describes how platform projects define and provide custom event data structures for use by the kernel
+
+## TODO
+*/

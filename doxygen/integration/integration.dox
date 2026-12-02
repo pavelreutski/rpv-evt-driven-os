@@ -6,6 +6,7 @@
 
 - \subpage kernel_diag
 - \subpage cmake_int
+- \subpage kernel_eventdata
 - \subpage linker_script_integration
 - \subpage events_subscription_publish
 - \subpage cmd_svc_table
